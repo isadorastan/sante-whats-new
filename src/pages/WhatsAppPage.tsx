@@ -205,7 +205,7 @@ export function WhatsAppPage({ students, sessions }: WhatsAppPageProps) {
       const data = await fetchWhatsAppStatus()
       setConnection(data.status)
       setQr(data.qr)
-      setStatusError(null)
+      setStatusError(data.error ?? null)
       return data.status
     } catch {
       setConnection('disconnected')
@@ -530,14 +530,12 @@ export function WhatsAppPage({ students, sessions }: WhatsAppPageProps) {
                   alt="QR Code do WhatsApp"
                   className="whatsapp-qr__image"
                 />
-              ) : (
+              ) : connection === 'disconnected' ? null : (
                 <div className="whatsapp-qr__loading">
                   <span className="spinner" aria-hidden />
                   {connection === 'initializing'
                     ? 'Abrindo WhatsApp Web...'
-                    : connection === 'qr'
-                      ? 'Gerando QR code...'
-                      : 'Aguardando conexão...'}
+                    : 'Gerando QR code...'}
                 </div>
               )}
             </div>

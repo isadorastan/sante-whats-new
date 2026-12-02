@@ -16,11 +16,15 @@ const AUTH_ROOT = path.join(__dirname, '.baileys')
 const MIN_SEND_GAP_MS = 3_000
 const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const logger = pino({ level: 'silent' })
+const logger = pino({ level: 'warn' })
+const VERSION_WAIT_MS = 4_000
+const QR_WAIT_MS = 25_000
+const MAX_RECONNECTS = 4
 /** @type {Map<string, Session>} */
 const sessions = new Map()
 /** @type {Promise<number[] | undefined> | null} */
 let versionPromise = null
+let useBundledVersion = false
 
 /**
  * @typedef {object} Session
@@ -33,10 +37,34 @@ let versionPromise = null
  * @property {boolean} closing
  * @property {Promise<void>} sendChain
  * @property {number} lastSentAt
+ * @property {string | null} lastError
+ * @property {number} attempts
+ * @property {number} generation
+ * @property {number} startedAt
+ * @property {ReturnType<typeof setTimeout> | null} qrTimer
+ * @property {ReturnType<typeof setTimeout> | null} reconnectTimer
  */
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function errorText(err) {
+  const message = err instanceof Error ? err.message : String(err?.message || err || '')
+  return message.replace(/\s+/g, ' ').slice(0, 200)
+}
+
+function waLog(userId, event, detail = '') {
+  const line = `WhatsApp ${event} user=${userId}${detail ? ` ${detail}` : ''}`
+  if (event === 'erro' || event === 'parado') console.error(line)
+  else console.log(line)
+}
+
+function disconnectDetail(lastDisconnect) {
+  const error = lastDisconnect?.error
+  const code = error?.output?.statusCode
+  const message = errorText(error)
+  return `code=${code ?? 'sem-codigo'}${message ? ` motivo="${message}"` : ''}`
 }
 
 function sessionDir(userId) {
@@ -48,13 +76,50 @@ function sessionDir(userId) {
   return path.join(AUTH_ROOT, userId)
 }
 
+let loggedBundledVersion = false
+
 function waVersion() {
+  if (useBundledVersion) {
+    if (!loggedBundledVersion) {
+      loggedBundledVersion = true
+      console.log('WhatsApp versao source=embutida')
+    }
+    return Promise.resolve(undefined)
+  }
   if (!versionPromise) {
-    versionPromise = fetchLatestBaileysVersion()
-      .then((result) => result.version)
-      .catch(() => undefined)
+    const started = Date.now()
+    let settled = false
+    const fetched = fetchLatestBaileysVersion()
+      .then((result) => {
+        settled = true
+        const version = result.isLatest ? result.version : undefined
+        console.log(
+          `WhatsApp versao source=${result.isLatest ? 'github' : 'embutida'} version=${version ? version.join('.') : 'padrao'} em=${Date.now() - started}ms`,
+        )
+        return version
+      })
+      .catch((err) => {
+        settled = true
+        console.error(`WhatsApp versao source=erro motivo="${errorText(err)}"`)
+        return undefined
+      })
+    const timeout = delay(VERSION_WAIT_MS).then(() => {
+      if (!settled) console.error(`WhatsApp versao source=timeout em=${VERSION_WAIT_MS}ms`)
+      return undefined
+    })
+    versionPromise = Promise.race([fetched, timeout])
   }
   return versionPromise
+}
+
+/** @param {number | undefined} code @param {number} attempts */
+export function nextAfterClose(code, attempts) {
+  if (code === DisconnectReason.loggedOut) return 'logout'
+  if (code === DisconnectReason.forbidden || code === DisconnectReason.connectionReplaced) return 'stop'
+  if (code === 405) return attempts > 1 ? 'stop' : 'bundled'
+  if (code === DisconnectReason.badSession) return attempts > 1 ? 'stop' : 'reset'
+  if (attempts >= MAX_RECONNECTS) return 'stop'
+  return 'retry'
 }
 
 function createSlot(userId, dir) {
@@ -69,6 +134,12 @@ function createSlot(userId, dir) {
     sendChain: Promise.resolve(),
     lastSentAt: 0,
     offlineTimer: null,
+    lastError: null,
+    attempts: 0,
+    generation: 0,
+    startedAt: 0,
+    qrTimer: null,
+    reconnectTimer: null,
   }
 }
 
@@ -78,6 +149,41 @@ function stopOfflinePulse(session) {
   if (!session.offlineTimer) return
   clearInterval(session.offlineTimer)
   session.offlineTimer = null
+}
+
+function clearSessionTimers(session) {
+  stopOfflinePulse(session)
+  if (session.qrTimer) clearTimeout(session.qrTimer)
+  if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
+  session.qrTimer = null
+  session.reconnectTimer = null
+}
+
+function armQrWatch(session, sock, generation) {
+  if (session.qrTimer) clearTimeout(session.qrTimer)
+  session.qrTimer = setTimeout(() => {
+    if (session.closing || session.generation !== generation || session.sock !== sock) return
+    if (session.status === 'connected' || session.status === 'qr') return
+    giveUp(session, 'O WhatsApp não gerou o QR code. Tente de novo.')
+  }, QR_WAIT_MS)
+}
+
+function giveUp(session, message) {
+  if (session.closing) return
+  session.generation += 1
+  clearSessionTimers(session)
+  const sock = session.sock
+  session.sock = null
+  session.status = 'disconnected'
+  session.qr = null
+  session.lastError = message
+  session.starting = false
+  waLog(session.userId, 'parado', `motivo="${message}"`)
+  try {
+    sock?.end(undefined)
+  } catch {
+    // a sessão já pode ter caído
+  }
 }
 
 async function markOffline(session) {
@@ -99,15 +205,16 @@ function startOfflinePulse(session) {
 }
 
 function publicStatus(session) {
-  if (!session) return { status: 'disconnected', qr: null }
+  if (!session) return { status: 'disconnected', qr: null, error: null }
   return {
     status: session.status,
     qr: session.status === 'qr' ? session.qr : null,
+    error: session.status === 'disconnected' ? session.lastError : null,
   }
 }
 
 export function getWhatsAppStatus(userId) {
-  if (!USER_ID.test(userId)) return { status: 'disconnected', qr: null }
+  if (!USER_ID.test(userId)) return { status: 'disconnected', qr: null, error: null }
   return publicStatus(sessions.get(userId))
 }
 
@@ -141,14 +248,28 @@ async function paced(session, task) {
 
 async function openSocket(session) {
   if (session.starting || session.closing) return
-  stopOfflinePulse(session)
+  const generation = session.generation
+  clearSessionTimers(session)
   session.starting = true
   session.status = 'initializing'
   session.qr = null
+  session.lastError = null
+  session.startedAt = Date.now()
+  const credFile = fs.existsSync(path.join(session.dir, 'creds.json'))
+  waLog(session.userId, 'abrindo', `creds=${credFile ? 'sim' : 'nao'} tentativa=${session.attempts}`)
   try {
     fs.mkdirSync(session.dir, { recursive: true })
     const { state, saveCreds } = await useMultiFileAuthState(session.dir)
     const version = await waVersion()
+    if (session.closing || session.generation !== generation) {
+      waLog(session.userId, 'abertura', 'cancelada')
+      return
+    }
+    waLog(
+      session.userId,
+      'socket',
+      `version=${version ? version.join('.') : 'padrao'} registrada=${state.creds?.registered ? 'sim' : 'nao'}`,
+    )
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: {
@@ -160,43 +281,77 @@ async function openSocket(session) {
       shouldSyncHistoryMessage: () => false,
       markOnlineOnConnect: false,
     })
+    if (session.closing || session.generation !== generation) {
+      waLog(session.userId, 'abertura', 'cancelada')
+      try {
+        sock.end(undefined)
+      } catch {
+        // a abertura foi substituída
+      }
+      return
+    }
     session.sock = sock
     sock.ev.on('creds.update', saveCreds)
     sock.ev.on('connection.update', (update) => {
-      if (session.sock !== sock) return
+      if (session.sock !== sock || session.generation !== generation) return
       void onConnection(session, update)
     })
+    armQrWatch(session, sock, generation)
   } catch (err) {
-    console.error('WhatsApp start', session.userId, err)
+    waLog(session.userId, 'erro', `motivo="${errorText(err)}"`)
+    if (session.generation !== generation) return
     session.status = 'disconnected'
     session.qr = null
     session.sock = null
+    session.lastError = 'Não foi possível abrir o WhatsApp. Tente de novo.'
   } finally {
     session.starting = false
   }
 }
 
 async function onConnection(session, update) {
+  if (session.closing) return
   const { connection, lastDisconnect, qr } = update
-  if (qr) {
+  waLog(
+    session.userId,
+    'evento',
+    `connection=${connection ?? '-'} qr=${qr ? 'sim' : 'nao'}${connection === 'close' ? ` ${disconnectDetail(lastDisconnect)}` : ''}`,
+  )
+  if (qr && connection !== 'close') {
+    const generation = session.generation
+    session.attempts = 0
+    if (session.qrTimer) clearTimeout(session.qrTimer)
+    session.qrTimer = null
     session.status = 'qr'
+    session.lastError = null
     try {
-      session.qr = await qrcode.toDataURL(qr)
+      const image = await qrcode.toDataURL(qr)
+      if (session.generation !== generation || session.closing) return
+      session.qr = image
+      waLog(session.userId, 'qr', 'pronto')
     } catch (err) {
-      console.error('QR', session.userId, err)
-      session.qr = null
+      waLog(session.userId, 'erro', `qr motivo="${errorText(err)}"`)
+      if (session.generation !== generation || session.closing) return
+      giveUp(session, 'Não foi possível montar o QR code. Tente de novo.')
     }
+    return
   }
   if (connection === 'open') {
+    session.attempts = 0
+    if (session.qrTimer) clearTimeout(session.qrTimer)
+    session.qrTimer = null
     session.status = 'connected'
     session.qr = null
-    console.log('WhatsApp conectado', session.userId)
+    session.lastError = null
+    waLog(session.userId, 'conectado')
     startOfflinePulse(session)
     return
   }
   if (connection !== 'close') return
 
   stopOfflinePulse(session)
+  if (session.qrTimer) clearTimeout(session.qrTimer)
+  session.qrTimer = null
   const code = lastDisconnect?.error?.output?.statusCode
   if (session.sock) session.sock = null
   session.qr = null
@@ -205,21 +360,32 @@ async function onConnection(session, update) {
     return
   }
 
-  const loggedOut = code === DisconnectReason.loggedOut
-  const stop =
-    loggedOut ||
-    code === DisconnectReason.forbidden ||
-    code === DisconnectReason.connectionReplaced
-  if (stop) {
+  session.attempts += 1
+  const action = nextAfterClose(code, session.attempts)
+  waLog(session.userId, 'reconectando', `tentativa=${session.attempts} acao=${action} ${disconnectDetail(lastDisconnect)}`)
+  if (action === 'logout') {
     session.status = 'disconnected'
-    if (loggedOut) fs.rmSync(session.dir, { recursive: true, force: true })
-    console.log('WhatsApp desconectado', session.userId, code)
+    session.lastError = null
+    fs.rmSync(session.dir, { recursive: true, force: true })
+    waLog(session.userId, 'desconectado', disconnectDetail(lastDisconnect))
     return
   }
+  if (action === 'stop') {
+    giveUp(session, 'O WhatsApp não gerou o QR code. Tente de novo.')
+    return
+  }
+  if (action === 'reset') {
+    waLog(session.userId, 'credenciais', 'apagadas')
+    fs.rmSync(session.dir, { recursive: true, force: true })
+    session.attempts = 0
+  }
 
-  console.log('WhatsApp reconectando', session.userId, code)
+  if (action === 'bundled') {
+    useBundledVersion = true
+    versionPromise = null
+  }
   session.status = 'initializing'
-  setTimeout(() => {
+  session.reconnectTimer = setTimeout(() => {
     if (session.closing || sessions.get(session.userId) !== session) return
     void openSocket(session)
   }, 1500)
@@ -228,12 +394,38 @@ async function onConnection(session, update) {
 export async function startWhatsApp(userId) {
   const dir = sessionDir(userId)
   let session = sessions.get(userId)
-  if (session?.status === 'connected' && session.sock) return
-  if (session?.starting || session?.status === 'initializing' || session?.status === 'qr') return
+  if (session?.status === 'connected' && session.sock) {
+    waLog(userId, 'inicio', 'ignorado=ja-conectado')
+    return
+  }
+  if (session?.starting) {
+    waLog(userId, 'inicio', 'ignorado=abrindo')
+    return
+  }
+  if (session && (session.status === 'initializing' || session.status === 'qr')) {
+    const stale = Date.now() - session.startedAt > QR_WAIT_MS
+    if (!stale) {
+      waLog(userId, 'inicio', `ignorado=aguardando status=${session.status}`)
+      return
+    }
+    waLog(userId, 'inicio', `substituindo status=${session.status}`)
+    session.generation += 1
+    clearSessionTimers(session)
+    try {
+      session.sock?.end(undefined)
+    } catch {
+      // a sessão antiga já pode ter caído
+    }
+    session.sock = null
+  }
   if (!session) {
     session = createSlot(userId, dir)
     sessions.set(userId, session)
   }
+  session.closing = false
+  session.attempts = 0
+  session.lastError = null
+  waLog(userId, 'inicio', 'pedido')
   await openSocket(session)
 }
 
@@ -242,7 +434,8 @@ export async function logoutWhatsApp(userId) {
   const session = sessions.get(userId)
   if (session) {
     session.closing = true
-    stopOfflinePulse(session)
+    session.generation += 1
+    clearSessionTimers(session)
     session.status = 'disconnected'
     session.qr = null
     try {
@@ -259,6 +452,7 @@ export async function logoutWhatsApp(userId) {
     sessions.delete(userId)
   }
   fs.rmSync(dir, { recursive: true, force: true })
+  waLog(userId, 'logout', 'credenciais apagadas')
 }
 
 function logSend(userId, phone, ok, detail) {
@@ -325,6 +519,7 @@ function connectionError(session, err) {
     code === DisconnectReason.timedOut ||
     code === DisconnectReason.restartRequired
   if (!dropped) return err
+  waLog(session.userId, 'caiu', `code=${code} motivo="${errorText(err)}"`)
   session.status = 'disconnected'
   session.qr = null
   if (!session.closing && sessions.get(session.userId) === session) {
@@ -347,6 +542,7 @@ export async function restoreSavedSessions() {
     if (sessions.has(entry.name)) continue
     const session = createSlot(entry.name, dir)
     sessions.set(entry.name, session)
+    waLog(entry.name, 'restaurar', 'creds=sim')
     void openSocket(session)
   }
 }

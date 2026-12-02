@@ -9,6 +9,7 @@ export type WhatsAppConnectionStatus =
 export interface WhatsAppStatusResponse {
   status: WhatsAppConnectionStatus
   qr: string | null
+  error?: string | null
 }
 
 export interface SendOnePayload {

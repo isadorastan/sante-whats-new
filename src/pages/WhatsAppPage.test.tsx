@@ -108,6 +108,18 @@ beforeEach(() => {
   })
 })
 
+it('mostra o erro e para de esperar quando o QR não abre', async () => {
+  vi.mocked(fetchWhatsAppStatus).mockResolvedValue({
+    status: 'disconnected',
+    qr: null,
+    error: 'O WhatsApp não gerou o QR code. Tente de novo.',
+  })
+  renderPage()
+  expect(await screen.findByText('O WhatsApp não gerou o QR code. Tente de novo.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Gerar QR novamente' })).toBeInTheDocument()
+  expect(screen.queryByText('Abrindo WhatsApp Web...')).not.toBeInTheDocument()
+})
+
 it('mostra Desconectar mesmo sem estar conectado', async () => {
   vi.mocked(fetchWhatsAppStatus).mockResolvedValue({
     status: 'qr',
