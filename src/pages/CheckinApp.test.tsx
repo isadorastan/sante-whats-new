@@ -48,6 +48,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -199,6 +200,8 @@ it('mostra o gráfico, as contagens e o recorte das duas modalidades', async () 
 })
 
 it('mostra o convite ao entrar e abre a comunidade para responder', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-22T15:00:00.000Z'))
   const user = userEvent.setup()
   vi.stubGlobal(
     'fetch',
