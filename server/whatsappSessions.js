@@ -19,7 +19,9 @@ const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const logger = pino({ level: 'warn' })
 const VERSION_WAIT_MS = 4_000
 const QR_WAIT_MS = 25_000
+const PAIRING_MS = 120_000
 const MAX_RECONNECTS = 4
+const QR_EXPIRED = 'O QR code expirou. Gere outro para conectar.'
 /** @type {Map<string, Session>} */
 const sessions = new Map()
 /** @type {Promise<number[] | undefined> | null} */
@@ -43,6 +45,8 @@ let useBundledVersion = false
  * @property {number} startedAt
  * @property {ReturnType<typeof setTimeout> | null} qrTimer
  * @property {ReturnType<typeof setTimeout> | null} reconnectTimer
+ * @property {ReturnType<typeof setTimeout> | null} pairingTimer
+ * @property {number} pairingStartedAt
  */
 
 function delay(ms) {
@@ -65,6 +69,15 @@ function disconnectDetail(lastDisconnect) {
   const code = error?.output?.statusCode
   const message = errorText(error)
   return `code=${code ?? 'sem-codigo'}${message ? ` motivo="${message}"` : ''}`
+}
+
+function credsAreRegistered(dir) {
+  try {
+    const raw = fs.readFileSync(path.join(dir, 'creds.json'), 'utf8')
+    return JSON.parse(raw).registered === true
+  } catch {
+    return false
+  }
 }
 
 function sessionDir(userId) {
@@ -122,6 +135,12 @@ export function nextAfterClose(code, attempts) {
   return 'retry'
 }
 
+/** O pareamento pede QR de novo enquanto esta janela estiver aberta. */
+export function qrWindowClosed(reason, elapsedMs) {
+  if (String(reason).includes('QR refs attempts ended')) return true
+  return elapsedMs >= PAIRING_MS
+}
+
 function createSlot(userId, dir) {
   return {
     userId,
@@ -140,7 +159,27 @@ function createSlot(userId, dir) {
     startedAt: 0,
     qrTimer: null,
     reconnectTimer: null,
+    pairingTimer: null,
+    pairingStartedAt: 0,
   }
+}
+
+function endSocket(sock) {
+  if (!sock) return
+  try {
+    sock.end(undefined)
+  } catch {
+    // a sessão já pode ter caído
+  }
+}
+
+/** Encerra o socket atual e invalida os eventos dele antes de abrir outro. */
+export function detachCurrentSocket(session) {
+  const previous = session.sock
+  session.generation += 1
+  session.sock = null
+  endSocket(previous)
+  return session.generation
 }
 
 const OFFLINE_PULSE_MS = 20_000
@@ -159,6 +198,22 @@ function clearSessionTimers(session) {
   session.reconnectTimer = null
 }
 
+function clearPairingDeadline(session) {
+  if (session.pairingTimer) clearTimeout(session.pairingTimer)
+  session.pairingTimer = null
+  session.pairingStartedAt = 0
+}
+
+function armPairingDeadline(session) {
+  if (session.pairingTimer) return
+  session.pairingStartedAt = Date.now()
+  session.pairingTimer = setTimeout(() => {
+    session.pairingTimer = null
+    if (session.closing || session.status === 'connected') return
+    giveUp(session, QR_EXPIRED)
+  }, PAIRING_MS)
+}
+
 function armQrWatch(session, sock, generation) {
   if (session.qrTimer) clearTimeout(session.qrTimer)
   session.qrTimer = setTimeout(() => {
@@ -170,20 +225,23 @@ function armQrWatch(session, sock, generation) {
 
 function giveUp(session, message) {
   if (session.closing) return
-  session.generation += 1
+  if (
+    session.status === 'disconnected' &&
+    !session.sock &&
+    !session.starting &&
+    !session.reconnectTimer &&
+    !session.pairingTimer
+  ) {
+    return
+  }
   clearSessionTimers(session)
-  const sock = session.sock
-  session.sock = null
+  clearPairingDeadline(session)
+  detachCurrentSocket(session)
   session.status = 'disconnected'
   session.qr = null
   session.lastError = message
   session.starting = false
   waLog(session.userId, 'parado', `motivo="${message}"`)
-  try {
-    sock?.end(undefined)
-  } catch {
-    // a sessão já pode ter caído
-  }
 }
 
 async function markOffline(session) {
@@ -246,11 +304,21 @@ async function paced(session, task) {
   }
 }
 
+function scheduleReconnect(session) {
+  if (session.closing || session.reconnectTimer) return
+  if (sessions.get(session.userId) !== session) return
+  session.reconnectTimer = setTimeout(() => {
+    session.reconnectTimer = null
+    if (session.closing || sessions.get(session.userId) !== session) return
+    void openSocket(session)
+  }, 1500)
+}
+
 async function openSocket(session) {
   if (session.starting || session.closing) return
-  const generation = session.generation
-  clearSessionTimers(session)
   session.starting = true
+  clearSessionTimers(session)
+  const generation = detachCurrentSocket(session)
   session.status = 'initializing'
   session.qr = null
   session.lastError = null
@@ -324,6 +392,7 @@ async function onConnection(session, update) {
     session.qrTimer = null
     session.status = 'qr'
     session.lastError = null
+    armPairingDeadline(session)
     try {
       const image = await qrcode.toDataURL(qr)
       if (session.generation !== generation || session.closing) return
@@ -343,6 +412,7 @@ async function onConnection(session, update) {
     session.status = 'connected'
     session.qr = null
     session.lastError = null
+    clearPairingDeadline(session)
     waLog(session.userId, 'conectado')
     startOfflinePulse(session)
     return
@@ -353,7 +423,18 @@ async function onConnection(session, update) {
   if (session.qrTimer) clearTimeout(session.qrTimer)
   session.qrTimer = null
   const code = lastDisconnect?.error?.output?.statusCode
-  if (session.sock) session.sock = null
+  const reason = errorText(lastDisconnect?.error)
+  const elapsed = session.pairingStartedAt ? Date.now() - session.pairingStartedAt : 0
+  if (
+    (session.status === 'qr' || session.pairingStartedAt) &&
+    qrWindowClosed(reason, elapsed)
+  ) {
+    giveUp(session, QR_EXPIRED)
+    return
+  }
+  const current = session.sock
+  session.sock = null
+  endSocket(current)
   session.qr = null
   if (session.closing || sessions.get(session.userId) !== session) {
     session.status = 'disconnected'
@@ -364,6 +445,9 @@ async function onConnection(session, update) {
   const action = nextAfterClose(code, session.attempts)
   waLog(session.userId, 'reconectando', `tentativa=${session.attempts} acao=${action} ${disconnectDetail(lastDisconnect)}`)
   if (action === 'logout') {
+    clearSessionTimers(session)
+    endSocket(session.sock)
+    session.sock = null
     session.status = 'disconnected'
     session.lastError = null
     fs.rmSync(session.dir, { recursive: true, force: true })
@@ -385,10 +469,7 @@ async function onConnection(session, update) {
     versionPromise = null
   }
   session.status = 'initializing'
-  session.reconnectTimer = setTimeout(() => {
-    if (session.closing || sessions.get(session.userId) !== session) return
-    void openSocket(session)
-  }, 1500)
+  scheduleReconnect(session)
 }
 
 export async function startWhatsApp(userId) {
@@ -403,20 +484,13 @@ export async function startWhatsApp(userId) {
     return
   }
   if (session && (session.status === 'initializing' || session.status === 'qr')) {
-    const stale = Date.now() - session.startedAt > QR_WAIT_MS
+    const stale =
+      session.status === 'initializing' && Date.now() - session.startedAt > QR_WAIT_MS
     if (!stale) {
       waLog(userId, 'inicio', `ignorado=aguardando status=${session.status}`)
       return
     }
     waLog(userId, 'inicio', `substituindo status=${session.status}`)
-    session.generation += 1
-    clearSessionTimers(session)
-    try {
-      session.sock?.end(undefined)
-    } catch {
-      // a sessão antiga já pode ter caído
-    }
-    session.sock = null
   }
   if (!session) {
     session = createSlot(userId, dir)
@@ -425,6 +499,7 @@ export async function startWhatsApp(userId) {
   session.closing = false
   session.attempts = 0
   session.lastError = null
+  clearPairingDeadline(session)
   waLog(userId, 'inicio', 'pedido')
   await openSocket(session)
 }
@@ -436,6 +511,7 @@ export async function logoutWhatsApp(userId) {
     session.closing = true
     session.generation += 1
     clearSessionTimers(session)
+    clearPairingDeadline(session)
     session.status = 'disconnected'
     session.qr = null
     try {
@@ -523,7 +599,7 @@ function connectionError(session, err) {
   session.status = 'disconnected'
   session.qr = null
   if (!session.closing && sessions.get(session.userId) === session) {
-    void openSocket(session)
+    scheduleReconnect(session)
   }
   const error = new Error(
     'Conexão do WhatsApp caiu. Estamos reconectando — aguarde alguns segundos e tente de novo.',
@@ -539,6 +615,10 @@ export async function restoreSavedSessions() {
     if (!entry.isDirectory() || !USER_ID.test(entry.name)) continue
     const dir = path.join(AUTH_ROOT, entry.name)
     if (!fs.existsSync(path.join(dir, 'creds.json'))) continue
+    if (!credsAreRegistered(dir)) {
+      waLog(entry.name, 'restaurar', 'ignorado=sem-login')
+      continue
+    }
     if (sessions.has(entry.name)) continue
     const session = createSlot(entry.name, dir)
     sessions.set(entry.name, session)
