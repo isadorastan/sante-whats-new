@@ -523,22 +523,24 @@ export function WhatsAppPage({ students, sessions }: WhatsAppPageProps) {
               Abra o WhatsApp no celular → Aparelhos conectados → Conectar um
               aparelho e escaneie o QR code.
             </p>
-            <div className="whatsapp-qr">
-              {qr ? (
-                <img
-                  src={qr}
-                  alt="QR Code do WhatsApp"
-                  className="whatsapp-qr__image"
-                />
-              ) : connection === 'disconnected' ? null : (
-                <div className="whatsapp-qr__loading">
-                  <span className="spinner" aria-hidden />
-                  {connection === 'initializing'
-                    ? 'Abrindo WhatsApp Web...'
-                    : 'Gerando QR code...'}
-                </div>
-              )}
-            </div>
+            {qr || connection === 'initializing' || connection === 'qr' ? (
+              <div className="whatsapp-qr">
+                {qr ? (
+                  <img
+                    src={qr}
+                    alt="QR Code do WhatsApp"
+                    className="whatsapp-qr__image"
+                  />
+                ) : (
+                  <div className="whatsapp-qr__loading">
+                    <span className="spinner" aria-hidden />
+                    {connection === 'initializing'
+                      ? 'Abrindo WhatsApp Web...'
+                      : 'Gerando QR code...'}
+                  </div>
+                )}
+              </div>
+            ) : null}
             {connection === 'disconnected' ? (
               <div className="whatsapp-send__actions">
                 <button
