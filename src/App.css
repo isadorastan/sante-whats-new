@@ -1119,6 +1119,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
+  margin: 0;
   color: var(--accent);
   font-weight: 600;
 }
@@ -1129,6 +1130,15 @@
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 10px rgba(255, 90, 31, 0.55);
+}
+
+.whatsapp-status--off {
+  color: #ff7b8a;
+}
+
+.whatsapp-status--off .whatsapp-connected__dot {
+  background: #ef5b7a;
+  box-shadow: 0 0 10px rgba(239, 91, 122, 0.55);
 }
 
 .whatsapp-send {
@@ -1145,6 +1155,7 @@
 
 .whatsapp-send__actions {
   display: flex;
+  align-items: center;
   gap: 0.65rem;
   flex-wrap: wrap;
 }

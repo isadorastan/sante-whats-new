@@ -485,19 +485,31 @@ export function WhatsAppPage({ students, sessions }: WhatsAppPageProps) {
           </p>
         </div>
         <div className="whatsapp-send__actions">
-          {connection === 'connected' || connection === 'disconnected' ? (
-            <button
-              type="button"
-              className="btn"
-              disabled={checking || sending}
-              onClick={() => void handleCheckStatus()}
-            >
-              {checking ? 'Verificando...' : 'Verificar conexão'}
+          {connection === 'connected' ? (
+            <p className="whatsapp-connected" role="status">
+              <span className="whatsapp-connected__dot" aria-hidden />
+              Conectado
+            </p>
+          ) : null}
+          {connection === 'disconnected' ? (
+            <p className="whatsapp-connected whatsapp-status--off" role="status">
+              <span className="whatsapp-connected__dot" aria-hidden />
+              Desconectado
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="btn"
+            disabled={checking}
+            onClick={() => void handleCheckStatus()}
+          >
+            {checking ? 'Verificando...' : 'Verificar conexão'}
+          </button>
+          {connection === 'connected' ? (
+            <button type="button" className="btn" onClick={() => void handleLogout()}>
+              Desconectar
             </button>
           ) : null}
-          <button type="button" className="btn" onClick={() => void handleLogout()}>
-            Desconectar
-          </button>
         </div>
       </header>
 
@@ -553,14 +565,7 @@ export function WhatsAppPage({ students, sessions }: WhatsAppPageProps) {
               </div>
             ) : null}
           </section>
-        ) : (
-          <section className="whatsapp-card">
-            <div className="whatsapp-connected">
-              <span className="whatsapp-connected__dot" aria-hidden />
-              WhatsApp conectado
-            </div>
-          </section>
-        )}
+        ) : null}
 
         <section className="whatsapp-card">
           <div className="whatsapp-send">

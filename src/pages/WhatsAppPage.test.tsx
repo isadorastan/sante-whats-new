@@ -87,7 +87,7 @@ function renderPage() {
 
 async function openConnectedPage() {
   renderPage()
-  await screen.findByText('WhatsApp conectado')
+  await screen.findByText('Conectado')
   await waitFor(() => {
     const value = (
       screen.getByRole('textbox', { name: 'Mensagem para Bruno' }) as HTMLTextAreaElement
@@ -116,6 +116,9 @@ it('mostra o erro e para de esperar quando o QR não abre', async () => {
   })
   renderPage()
   expect(await screen.findByText('O WhatsApp não gerou o QR code. Tente de novo.')).toBeInTheDocument()
+  expect(screen.getByText('Desconectado')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Verificar conexão' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Desconectar' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Gerar QR novamente' })).toBeInTheDocument()
   expect(screen.queryByText('Abrindo WhatsApp Web...')).not.toBeInTheDocument()
   expect(screen.queryByText('Aguardando conexão...')).not.toBeInTheDocument()
@@ -129,19 +132,38 @@ it('não mostra loading quando o status é disconnected', async () => {
   })
   renderPage()
   expect(await screen.findByRole('button', { name: 'Gerar QR novamente' })).toBeInTheDocument()
+  expect(screen.getByText('Desconectado')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Desconectar' })).not.toBeInTheDocument()
   expect(screen.queryByText('Aguardando conexão...')).not.toBeInTheDocument()
   expect(screen.queryByText('Abrindo WhatsApp Web...')).not.toBeInTheDocument()
   expect(screen.queryByText('Gerando QR code...')).not.toBeInTheDocument()
 })
 
-it('mostra Desconectar mesmo sem estar conectado', async () => {
+it('mostra Desconectar só quando está conectado', async () => {
   vi.mocked(fetchWhatsAppStatus).mockResolvedValue({
     status: 'qr',
     qr: 'data:image/png;base64,abc',
   })
   renderPage()
-  expect(await screen.findByRole('button', { name: 'Desconectar' })).toBeInTheDocument()
-  expect(screen.getByAltText('QR Code do WhatsApp')).toBeInTheDocument()
+  expect(await screen.findByAltText('QR Code do WhatsApp')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Verificar conexão' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Desconectar' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Conectado')).not.toBeInTheDocument()
+  expect(screen.queryByText('Desconectado')).not.toBeInTheDocument()
+})
+
+it('verificar conexão troca desconectado por conectado', async () => {
+  const user = userEvent.setup()
+  vi.mocked(fetchWhatsAppStatus)
+    .mockResolvedValueOnce({ status: 'disconnected', qr: null, error: null })
+    .mockResolvedValueOnce({ status: 'connected', qr: null, error: null })
+  renderPage()
+  expect(await screen.findByText('Desconectado')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Desconectar' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Verificar conexão' }))
+  expect(await screen.findByText('Conectado')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Desconectar' })).toBeInTheDocument()
+  expect(screen.queryByText('Desconectado')).not.toBeInTheDocument()
 })
 
 it('lista só as aulas do dia, marcadas e com o texto gerado', async () => {
@@ -200,7 +222,7 @@ it('seleciona manhã antes das 13h e tarde a partir das 13h', async () => {
       ]}
     />,
   )
-  await screen.findByText('WhatsApp conectado')
+  await screen.findByText('Conectado')
 
   const morning = screen.getByRole('checkbox', { name: 'Selecionar manhã' })
   const afternoon = screen.getByRole('checkbox', { name: 'Selecionar tarde' })
