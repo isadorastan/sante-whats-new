@@ -37,6 +37,7 @@ let useBundledVersion = false
  * @property {import('@whiskeysockets/baileys').WASocket | null} sock
  * @property {boolean} starting
  * @property {boolean} closing
+ * @property {boolean} qrRequested
  * @property {Promise<void>} sendChain
  * @property {number} lastSentAt
  * @property {string | null} lastError
@@ -150,6 +151,7 @@ function createSlot(userId, dir) {
     sock: null,
     starting: false,
     closing: false,
+    qrRequested: false,
     sendChain: Promise.resolve(),
     lastSentAt: 0,
     offlineTimer: null,
@@ -239,6 +241,7 @@ function giveUp(session, message) {
   detachCurrentSocket(session)
   session.status = 'disconnected'
   session.qr = null
+  session.qrRequested = false
   session.lastError = message
   session.starting = false
   waLog(session.userId, 'parado', `motivo="${message}"`)
@@ -380,11 +383,13 @@ async function openSocket(session) {
 async function onConnection(session, update) {
   if (session.closing) return
   const { connection, lastDisconnect, qr } = update
-  waLog(
-    session.userId,
-    'evento',
-    `connection=${connection ?? '-'} qr=${qr ? 'sim' : 'nao'}${connection === 'close' ? ` ${disconnectDetail(lastDisconnect)}` : ''}`,
-  )
+  if (session.qrRequested) {
+    waLog(
+      session.userId,
+      'evento',
+      `connection=${connection ?? '-'} qr=${qr ? 'sim' : 'nao'}${connection === 'close' ? ` ${disconnectDetail(lastDisconnect)}` : ''}`,
+    )
+  }
   if (qr && connection !== 'close') {
     const generation = session.generation
     session.attempts = 0
@@ -411,6 +416,7 @@ async function onConnection(session, update) {
     session.qrTimer = null
     session.status = 'connected'
     session.qr = null
+    session.qrRequested = false
     session.lastError = null
     clearPairingDeadline(session)
     waLog(session.userId, 'conectado')
@@ -499,6 +505,7 @@ export async function startWhatsApp(userId) {
   session.closing = false
   session.attempts = 0
   session.lastError = null
+  session.qrRequested = true
   clearPairingDeadline(session)
   waLog(userId, 'inicio', 'pedido')
   await openSocket(session)
@@ -514,6 +521,7 @@ export async function logoutWhatsApp(userId) {
     clearPairingDeadline(session)
     session.status = 'disconnected'
     session.qr = null
+    session.qrRequested = false
     try {
       await session.sock?.logout()
     } catch {
