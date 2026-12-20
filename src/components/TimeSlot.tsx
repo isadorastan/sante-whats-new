@@ -88,6 +88,9 @@ export function TimeSlot({
             onBlur={(e) => {
               const next = e.relatedTarget as Node | null
               if (e.currentTarget.form?.contains(next)) return
+              // No celular o seletor nativo fecha sem mover o foco para o botão.
+              // Se o aluno já foi escolhido, o formulário fica para confirmar.
+              if (!next && e.currentTarget.value) return
               cancel()
             }}
           >
