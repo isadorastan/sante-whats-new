@@ -9,6 +9,7 @@ import { classRouter } from './routes/class.js'
 import { dataRouter } from './routes/data.js'
 import { professorRouter } from './routes/professor.js'
 import { isValidWhatsAppPhone } from './phone.js'
+import { notify } from './telegram.js'
 import {
   getWhatsAppStatus,
   isUserConnected,
@@ -30,6 +31,17 @@ app.use((_req, res, next) => {
 })
 app.use(cors())
 app.use(express.json())
+app.get('/health', (_req, res) => {
+  res.json({ ok: true })
+})
+app.use((req, res, next) => {
+  res.on('finish', () => {
+    if (res.statusCode === 500 || res.statusCode === 503) {
+      void notify(`API erro ${req.method} ${req.originalUrl} status=${res.statusCode}`)
+    }
+  })
+  next()
+})
 app.post('/api/auth/login', login)
 app.post('/api/auth/refresh', refresh)
 app.use('/api', requireAuth)
@@ -154,6 +166,7 @@ async function tickDailySummary() {
 
 const server = app.listen(PORT, () => {
   console.log(`${brazilStamp()} WhatsApp server on http://localhost:${PORT}`)
+  void notify('API no ar')
   void restoreSavedSessions()
   void tickDailySummary()
   setInterval(() => void tickDailySummary(), 60_000)
@@ -167,4 +180,17 @@ server.headersTimeout = 125_000
 server.on('error', (err) => {
   console.error('Failed to start server', err)
   process.exit(1)
+})
+
+process.on('uncaughtException', (err) => {
+  console.error('uncaughtException', err)
+  void notify(`API erro processo ${err instanceof Error ? err.message : String(err)}`).finally(() => {
+    process.exit(1)
+  })
+})
+
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandledRejection', reason)
+  const message = reason instanceof Error ? reason.message : String(reason)
+  void notify(`API erro processo ${message}`)
 })

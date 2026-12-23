@@ -11,6 +11,7 @@ import pino from 'pino'
 import qrcode from 'qrcode'
 import { brazilStamp } from './dates.js'
 import { toWhatsAppDigits } from './phone.js'
+import { notify } from './telegram.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const AUTH_ROOT = path.join(__dirname, '.baileys')
@@ -64,10 +65,28 @@ function stampLine(line) {
   return `${brazilStamp()} ${line}`
 }
 
+const WHATSAPP_ALERTS = new Set([
+  'conectado',
+  'caiu',
+  'parado',
+  'desconectado',
+  'credenciais',
+  'qr',
+  'logout',
+])
+
+/** @param {string} event */
+export function shouldAlertWhatsApp(event) {
+  return WHATSAPP_ALERTS.has(event)
+}
+
 function waLog(userId, event, detail = '') {
   const line = stampLine(`WhatsApp ${event} user=${userId}${detail ? ` ${detail}` : ''}`)
   if (event === 'erro' || event === 'parado') console.error(line)
   else console.log(line)
+  if (shouldAlertWhatsApp(event)) {
+    void notify(`WhatsApp ${event} user=${userId}${detail ? ` ${detail}` : ''}`)
+  }
 }
 
 function disconnectDetail(lastDisconnect) {

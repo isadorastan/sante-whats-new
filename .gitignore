@@ -19,6 +19,7 @@ server/.baileys
 
 # Server secrets
 server/.env
+server/.watch-api-state
 
 # Editor directories and files
 .vscode/*

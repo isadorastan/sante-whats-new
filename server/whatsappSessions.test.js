@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { DisconnectReason } from '@whiskeysockets/baileys'
-import { detachCurrentSocket, nextAfterClose, qrWindowClosed } from './whatsappSessions.js'
+import { detachCurrentSocket, nextAfterClose, qrWindowClosed, shouldAlertWhatsApp } from './whatsappSessions.js'
 
 it('tenta de novo poucas vezes e depois para', () => {
   expect(nextAfterClose(DisconnectReason.connectionClosed, 1)).toBe('retry')
@@ -30,6 +30,19 @@ it('encerra o QR quando a lista acaba ou passam 2 minutos', () => {
   expect(qrWindowClosed('QR refs attempts ended', 1_000)).toBe(true)
   expect(qrWindowClosed('Connection was lost', 119_999)).toBe(false)
   expect(qrWindowClosed('Connection was lost', 120_000)).toBe(true)
+})
+
+it('avisa no Telegram só o status importante do WhatsApp', () => {
+  expect(shouldAlertWhatsApp('conectado')).toBe(true)
+  expect(shouldAlertWhatsApp('caiu')).toBe(true)
+  expect(shouldAlertWhatsApp('parado')).toBe(true)
+  expect(shouldAlertWhatsApp('desconectado')).toBe(true)
+  expect(shouldAlertWhatsApp('credenciais')).toBe(true)
+  expect(shouldAlertWhatsApp('qr')).toBe(true)
+  expect(shouldAlertWhatsApp('logout')).toBe(true)
+  expect(shouldAlertWhatsApp('reconectando')).toBe(false)
+  expect(shouldAlertWhatsApp('abrindo')).toBe(false)
+  expect(shouldAlertWhatsApp('evento')).toBe(false)
 })
 
 it('troca o socket encerrando o anterior', () => {

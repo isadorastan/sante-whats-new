@@ -1,0 +1,8 @@
+[Unit]
+Description=Vigia da API sante-whats
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/www/sante-whats-new/server
+ExecStart=/usr/bin/node watchApi.js
