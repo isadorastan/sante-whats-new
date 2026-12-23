@@ -10,6 +10,7 @@ import { dataRouter } from './routes/data.js'
 import { professorRouter } from './routes/professor.js'
 import { isValidWhatsAppPhone } from './phone.js'
 import { notify } from './telegram.js'
+import { startTelegramBot } from './telegramBot.js'
 import {
   getWhatsAppStatus,
   isUserConnected,
@@ -167,6 +168,7 @@ async function tickDailySummary() {
 const server = app.listen(PORT, () => {
   console.log(`${brazilStamp()} WhatsApp server on http://localhost:${PORT}`)
   void notify('API no ar')
+  void startTelegramBot()
   void restoreSavedSessions()
   void tickDailySummary()
   setInterval(() => void tickDailySummary(), 60_000)

@@ -308,6 +308,14 @@ export function getWhatsAppStatus(userId) {
   return publicStatus(sessions.get(userId))
 }
 
+export function listWhatsAppSessions() {
+  return [...sessions.values()].map((session) => ({
+    userId: session.userId,
+    status: session.status,
+    error: session.status === 'disconnected' ? session.lastError : null,
+  }))
+}
+
 export function isUserConnected(userId) {
   const session = sessions.get(userId)
   return Boolean(session && session.status === 'connected' && session.sock)

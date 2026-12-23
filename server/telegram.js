@@ -10,16 +10,11 @@ export function telegramConfigured() {
 
 /**
  * @param {string} text
- * @param {number} [now]
  */
-export async function notify(text, now = Date.now()) {
+export async function sendTelegram(text) {
   const token = process.env.TELEGRAM_BOT_TOKEN
   const chatId = process.env.TELEGRAM_CHAT_ID
   if (!token || !chatId) return false
-
-  const last = recent.get(text)
-  if (last && now - last < REPEAT_MS) return false
-  recent.set(text, now)
 
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -31,16 +26,30 @@ export async function notify(text, now = Date.now()) {
       }),
     })
     if (!res.ok) {
-      recent.delete(text)
       console.error(`Telegram falhou status=${res.status}`)
       return false
     }
     return true
   } catch (err) {
-    recent.delete(text)
     console.error('Telegram falhou', err)
     return false
   }
+}
+
+/**
+ * @param {string} text
+ * @param {number} [now]
+ */
+export async function notify(text, now = Date.now()) {
+  if (!telegramConfigured()) return false
+
+  const last = recent.get(text)
+  if (last && now - last < REPEAT_MS) return false
+  recent.set(text, now)
+
+  const sent = await sendTelegram(text)
+  if (!sent) recent.delete(text)
+  return sent
 }
 
 export function resetTelegramDedupe() {
