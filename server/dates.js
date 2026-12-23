@@ -31,3 +31,20 @@ export function brazilNowTime(now = new Date()) {
   if (hour === '24') hour = '00'
   return `${hour}:${part(parts, 'minute')}`
 }
+
+/** Data e hora em America/Sao_Paulo, no formato YYYY-MM-DD HH:mm:ss. */
+export function brazilStamp(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  let hour = part(parts, 'hour')
+  if (hour === '24') hour = '00'
+  return `${part(parts, 'year')}-${part(parts, 'month')}-${part(parts, 'day')} ${hour}:${part(parts, 'minute')}:${part(parts, 'second')}`
+}

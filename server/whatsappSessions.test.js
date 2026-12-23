@@ -21,6 +21,11 @@ it('apaga a sessão inválida uma vez e encerra no logout', () => {
   expect(nextAfterClose(DisconnectReason.loggedOut, 1)).toBe('logout')
 })
 
+it('reconecta quando o WhatsApp recusa uma confirmação', () => {
+  expect(nextAfterClose(DisconnectReason.badSession, 1, 'Stream Errored (ack)')).toBe('retry')
+  expect(nextAfterClose(DisconnectReason.badSession, 4, 'Stream Errored (ack)')).toBe('stop')
+})
+
 it('encerra o QR quando a lista acaba ou passam 2 minutos', () => {
   expect(qrWindowClosed('QR refs attempts ended', 1_000)).toBe(true)
   expect(qrWindowClosed('Connection was lost', 119_999)).toBe(false)

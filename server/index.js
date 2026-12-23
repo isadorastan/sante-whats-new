@@ -2,6 +2,7 @@ import './loadEnv.js'
 import cors from 'cors'
 import express from 'express'
 import { login, me, requireAuth, requireProfessor } from './auth.js'
+import { brazilStamp } from './dates.js'
 import { supabase } from './db.js'
 import { runDailySummaries } from './dailySummary.js'
 import { classRouter } from './routes/class.js'
@@ -107,7 +108,7 @@ app.post('/api/whatsapp/send-one', async (req, res) => {
 
 async function sendSummaryForUser(userId, phone, text) {
   if (!isUserConnected(userId)) {
-    console.log(`envio pulado user=${userId} — WhatsApp não conectado`)
+    console.log(`${brazilStamp()} envio pulado user=${userId} — WhatsApp não conectado`)
     return false
   }
   await sendWhatsAppText(userId, phone, text)
@@ -151,7 +152,7 @@ async function tickDailySummary() {
 }
 
 const server = app.listen(PORT, () => {
-  console.log(`WhatsApp server on http://localhost:${PORT}`)
+  console.log(`${brazilStamp()} WhatsApp server on http://localhost:${PORT}`)
   void restoreSavedSessions()
   void tickDailySummary()
   setInterval(() => void tickDailySummary(), 60_000)

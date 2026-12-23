@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pino from 'pino'
 import qrcode from 'qrcode'
+import { brazilStamp } from './dates.js'
 import { toWhatsAppDigits } from './phone.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -59,8 +60,12 @@ function errorText(err) {
   return message.replace(/\s+/g, ' ').slice(0, 200)
 }
 
+function stampLine(line) {
+  return `${brazilStamp()} ${line}`
+}
+
 function waLog(userId, event, detail = '') {
-  const line = `WhatsApp ${event} user=${userId}${detail ? ` ${detail}` : ''}`
+  const line = stampLine(`WhatsApp ${event} user=${userId}${detail ? ` ${detail}` : ''}`)
   if (event === 'erro' || event === 'parado') console.error(line)
   else console.log(line)
 }
@@ -96,7 +101,7 @@ function waVersion() {
   if (useBundledVersion) {
     if (!loggedBundledVersion) {
       loggedBundledVersion = true
-      console.log('WhatsApp versao source=embutida')
+      console.log(stampLine('WhatsApp versao source=embutida'))
     }
     return Promise.resolve(undefined)
   }
@@ -108,17 +113,19 @@ function waVersion() {
         settled = true
         const version = result.isLatest ? result.version : undefined
         console.log(
-          `WhatsApp versao source=${result.isLatest ? 'github' : 'embutida'} version=${version ? version.join('.') : 'padrao'} em=${Date.now() - started}ms`,
+          stampLine(
+            `WhatsApp versao source=${result.isLatest ? 'github' : 'embutida'} version=${version ? version.join('.') : 'padrao'} em=${Date.now() - started}ms`,
+          ),
         )
         return version
       })
       .catch((err) => {
         settled = true
-        console.error(`WhatsApp versao source=erro motivo="${errorText(err)}"`)
+        console.error(stampLine(`WhatsApp versao source=erro motivo="${errorText(err)}"`))
         return undefined
       })
     const timeout = delay(VERSION_WAIT_MS).then(() => {
-      if (!settled) console.error(`WhatsApp versao source=timeout em=${VERSION_WAIT_MS}ms`)
+      if (!settled) console.error(stampLine(`WhatsApp versao source=timeout em=${VERSION_WAIT_MS}ms`))
       return undefined
     })
     versionPromise = Promise.race([fetched, timeout])
@@ -126,12 +133,15 @@ function waVersion() {
   return versionPromise
 }
 
-/** @param {number | undefined} code @param {number} attempts */
-export function nextAfterClose(code, attempts) {
+/** @param {number | undefined} code @param {number} attempts @param {string} [reason] */
+export function nextAfterClose(code, attempts, reason = '') {
   if (code === DisconnectReason.loggedOut) return 'logout'
   if (code === DisconnectReason.forbidden || code === DisconnectReason.connectionReplaced) return 'stop'
   if (code === 405) return attempts > 1 ? 'stop' : 'bundled'
-  if (code === DisconnectReason.badSession) return attempts > 1 ? 'stop' : 'reset'
+  // O Baileys numera Stream Errored (ack) como 500. O login continua válido.
+  if (code === DisconnectReason.badSession && !String(reason).includes('Stream Errored (ack)')) {
+    return attempts > 1 ? 'stop' : 'reset'
+  }
   if (attempts >= MAX_RECONNECTS) return 'stop'
   return 'retry'
 }
@@ -448,7 +458,7 @@ async function onConnection(session, update) {
   }
 
   session.attempts += 1
-  const action = nextAfterClose(code, session.attempts)
+  const action = nextAfterClose(code, session.attempts, reason)
   waLog(session.userId, 'reconectando', `tentativa=${session.attempts} acao=${action} ${disconnectDetail(lastDisconnect)}`)
   if (action === 'logout') {
     clearSessionTimers(session)
@@ -540,7 +550,7 @@ export async function logoutWhatsApp(userId) {
 }
 
 function logSend(userId, phone, ok, detail) {
-  const line = `envio ${ok ? 'ok' : 'erro'} user=${userId} phone=${phone}${detail ? ` — ${detail}` : ''}`
+  const line = stampLine(`envio ${ok ? 'ok' : 'erro'} user=${userId} phone=${phone}${detail ? ` — ${detail}` : ''}`)
   if (ok) console.log(line)
   else console.error(line)
 }
