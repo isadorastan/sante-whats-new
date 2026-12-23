@@ -1,4 +1,4 @@
-import { apiFetch, apiUrl, setToken } from './http'
+import { apiFetch, apiUrl, setSession } from './http'
 
 export type AccountRole = 'professor' | 'student'
 
@@ -19,13 +19,14 @@ export async function login(email: string, password: string): Promise<AccountRol
   })
   const data = (await res.json().catch(() => null)) as {
     token?: string
+    refreshToken?: string
     role?: string
     error?: string
   } | null
   if (!res.ok || !data?.token) {
     throw new Error(data?.error || 'Usuário ou senha inválidos')
   }
-  setToken(data.token)
+  setSession(data.token, data.refreshToken)
   return data.role === 'student' ? 'student' : 'professor'
 }
 

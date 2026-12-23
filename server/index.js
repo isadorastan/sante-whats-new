@@ -1,7 +1,7 @@
 import './loadEnv.js'
 import cors from 'cors'
 import express from 'express'
-import { login, me, requireAuth, requireProfessor } from './auth.js'
+import { login, me, refresh, requireAuth, requireProfessor } from './auth.js'
 import { brazilStamp } from './dates.js'
 import { supabase } from './db.js'
 import { runDailySummaries } from './dailySummary.js'
@@ -31,6 +31,7 @@ app.use((_req, res, next) => {
 app.use(cors())
 app.use(express.json())
 app.post('/api/auth/login', login)
+app.post('/api/auth/refresh', refresh)
 app.use('/api', requireAuth)
 app.get('/api/auth/me', me)
 app.use('/api/class', classRouter)

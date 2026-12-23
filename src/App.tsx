@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AppPage, Session, Student } from './types'
 import { fetchMe } from './api/auth'
-import { clearToken, getToken, setUnauthorizedHandler } from './api/http'
+import { clearToken, hasSession, setUnauthorizedHandler } from './api/http'
 import {
   adminHref,
   alunoHref,
@@ -41,7 +41,7 @@ type AuthState = 'checking' | 'in' | 'out' | 'error' | 'student'
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>(() =>
-    getToken() ? 'checking' : 'out',
+    hasSession() ? 'checking' : 'out',
   )
   const [authError, setAuthError] = useState<string | null>(null)
   const [page, setPage] = useState<AppPage>('agenda')
@@ -76,7 +76,7 @@ export default function App() {
   }, [])
 
   const checkSession = useCallback(async () => {
-    if (!getToken()) {
+    if (!hasSession()) {
       setAuth('out')
       return
     }
@@ -90,7 +90,7 @@ export default function App() {
       }
       enter()
     } catch (err) {
-      if (!getToken()) {
+      if (!hasSession()) {
         setAuth('out')
         return
       }

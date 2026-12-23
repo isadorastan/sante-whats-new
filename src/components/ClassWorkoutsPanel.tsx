@@ -11,6 +11,7 @@ import {
   saveWorkoutPresets,
   type WorkoutPresetGroup,
 } from '../utils/workoutPresets'
+import { clearWorkoutDraft, loadWorkoutDrafts, writeWorkoutDraft } from '../utils/workoutDrafts'
 import { joinWorkout, loadResumos, resumoKey, saveResumos, splitWorkout } from '../utils/workoutResumo'
 
 const MODALITIES: { id: ClassModality; label: string }[] = [
@@ -106,9 +107,11 @@ export function ClassWorkoutsPanel() {
         setWeek(next)
         const nextDrafts: Record<string, string> = {}
         const nextResumos = loadResumos()
+        const storedDrafts = loadWorkoutDrafts()
         for (const day of next.days) {
           const split = splitWorkout(day.body)
-          nextDrafts[day.date] = split.text
+          const stored = storedDrafts[resumoKey(modality, day.date)]
+          nextDrafts[day.date] = stored ?? split.text
           if (split.summary.length > 0) nextResumos[resumoKey(modality, day.date)] = split.summary
         }
         saveResumos(nextResumos)
@@ -134,6 +137,7 @@ export function ClassWorkoutsPanel() {
     try {
       const body = joinWorkout(resumos[resumoKey(modality, date)] ?? [], drafts[date] ?? '')
       await saveClassWorkout({ modality, date, body })
+      clearWorkoutDraft(modality, date)
       setWeek((current) =>
         current
           ? {
@@ -211,6 +215,7 @@ export function ClassWorkoutsPanel() {
     setAssistError(null)
     try {
       const text = await assistClassWorkout(prompt)
+      writeWorkoutDraft(modality, date, text)
       setDrafts((current) => ({ ...current, [date]: text }))
     } catch (err) {
       setAssistError(err instanceof Error ? err.message : 'Falha ao gerar o treino')
@@ -219,10 +224,16 @@ export function ClassWorkoutsPanel() {
     }
   }
 
+  function updateDraft(date: string, text: string) {
+    writeWorkoutDraft(modality, date, text)
+    setDrafts((current) => ({ ...current, [date]: text }))
+  }
+
   function insertPreset(date: string, item: string) {
     setDrafts((current) => {
       const text = current[date] ?? ''
       const next = text.trim() ? `${text.replace(/\s+$/, '')}\n${item}` : item
+      writeWorkoutDraft(modality, date, next)
       return { ...current, [date]: next }
     })
   }
@@ -299,9 +310,7 @@ export function ClassWorkoutsPanel() {
                 className="students-form__input class-workout-input"
                 rows={8}
                 value={drafts[day.date] ?? ''}
-                onChange={(event) =>
-                  setDrafts((current) => ({ ...current, [day.date]: event.target.value }))
-                }
+                onChange={(event) => updateDraft(day.date, event.target.value)}
               />
             </label>
             <button type="button" className="btn btn--primary class-workout-save" onClick={() => void save(day.date)}>
@@ -373,9 +382,7 @@ export function ClassWorkoutsPanel() {
                   className="students-form__input class-workout-input"
                   rows={16}
                   value={drafts[openDay.date] ?? ''}
-                  onChange={(event) =>
-                    setDrafts((current) => ({ ...current, [openDay.date]: event.target.value }))
-                  }
+                  onChange={(event) => updateDraft(openDay.date, event.target.value)}
                 />
               </label>
               <div className="workout-assist">

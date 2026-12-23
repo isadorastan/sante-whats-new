@@ -11,6 +11,7 @@ function json(body: unknown) {
 }
 
 beforeEach(() => {
+  localStorage.removeItem('sante-workout-drafts-v1')
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -212,6 +213,22 @@ it('monta o treino com as predefinições e deixa editar a lista', async () => {
       )
     })
   })
+
+it('recupera o treino escrito se a tela abrir de novo', async () => {
+  const user = userEvent.setup()
+  const first = render(<ClassPage />)
+
+  await user.click(await screen.findByRole('tab', { name: 'Gestão de treinos' }))
+  const workout = (await screen.findAllByRole('textbox', { name: 'Treino' }))[0]
+  await user.type(workout, 'Agachamento 5x5')
+  first.unmount()
+
+  render(<ClassPage />)
+  await user.click(await screen.findByRole('tab', { name: 'Gestão de treinos' }))
+  expect((await screen.findAllByRole('textbox', { name: 'Treino' }))[0]).toHaveValue(
+    'Agachamento 5x5',
+  )
+})
 
 it('mostra carregando enquanto apaga um horário', async () => {
   let release: () => void = () => {}

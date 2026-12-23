@@ -104,11 +104,42 @@ export async function login(req, res) {
 
     res.json({
       token: data.session.access_token,
+      refreshToken: data.session.refresh_token,
       role: roleFromUser(data.user),
     })
   } catch (err) {
     console.error('POST /api/auth/login', err)
     res.status(500).json({ error: 'Falha ao entrar' })
+  }
+}
+
+export async function refresh(req, res) {
+  const refreshToken = String(req.body?.refreshToken ?? '').trim()
+  if (!refreshToken) {
+    res.status(401).json({ error: 'Não autenticado' })
+    return
+  }
+  if (!auth) {
+    res.status(503).json({ error: 'Supabase não configurado' })
+    return
+  }
+
+  try {
+    const { data, error } = await auth.auth.refreshSession({
+      refresh_token: refreshToken,
+    })
+    if (error || !data.session) {
+      res.status(401).json({ error: 'Não autenticado' })
+      return
+    }
+    res.json({
+      token: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      role: roleFromUser(data.user),
+    })
+  } catch (err) {
+    console.error('POST /api/auth/refresh', err)
+    res.status(500).json({ error: 'Falha ao renovar a sessão' })
   }
 }
 

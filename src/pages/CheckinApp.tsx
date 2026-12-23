@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { fetchMe, type Account } from '../api/auth'
 import { cancelCheckin, createCheckin, fetchClassInvites, fetchClassWeek } from '../api/class'
-import { clearToken, getToken, setUnauthorizedHandler } from '../api/http'
+import { clearToken, hasSession, setUnauthorizedHandler } from '../api/http'
 import { ClassRanking } from '../components/ClassRanking'
 import { ClassStats } from '../components/ClassStats'
 import { ClassWeek } from '../components/ClassWeek'
@@ -23,7 +23,7 @@ const TAB_TITLE: Record<StudentTab, string> = {
 }
 
 export function CheckinApp() {
-  const [gate, setGate] = useState<Gate>(() => (getToken() ? 'checking' : 'out'))
+  const [gate, setGate] = useState<Gate>(() => (hasSession() ? 'checking' : 'out'))
   const [account, setAccount] = useState<Account | null>(null)
   const [gateError, setGateError] = useState<string | null>(null)
   const [tab, setTab] = useState<StudentTab>('checkin')
@@ -39,7 +39,7 @@ export function CheckinApp() {
   const [inviteTick, setInviteTick] = useState(0)
 
   const loadAccount = useCallback(async () => {
-    if (!getToken()) {
+    if (!hasSession()) {
       setGate('out')
       setAccount(null)
       return
@@ -63,7 +63,7 @@ export function CheckinApp() {
       setAccount(me)
       setGate('student')
     } catch (err) {
-      if (!getToken()) {
+      if (!hasSession()) {
         setGate('out')
         return
       }
